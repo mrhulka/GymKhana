@@ -1,20 +1,23 @@
 # GymKhana
 
-A white-label app that digitises and gamifies a gym. Three profiles, each seeing only its own views:
+A white-label app that digitises and gamifies a gym. Live demo (dummy gym, 10 trainers, 100 members): https://gymkhana.sajeshsoman6.workers.dev
 
-- **Owner:** members, revenue and usage, renewals, team (attendance, clients, revenue, leave, trainer level), leaderboards and the gym TV screen.
-- **Trainer:** attendance and leave, bookings, earnings, and their profile (experience, hourly and monthly rates).
-- **Member:** activity with streak and badges, tap or manual logging, membership, the trainers showcase, people (profiles, stats, dated workout-together requests to accept or decline) and leaderboards.
-
-No build step.
+- **Owner (web and phone):** members, revenue and usage, renewals, team (attendance, clients, revenue, leave, level), leaderboards and the gym TV screen.
+- **Trainer (phone):** clock-in, attendance and leave, schedule, earnings, profile and rates.
+- **Member (phone):** weekly rings, streak, badges, activity feed with kudos, NFC tap logging, Instagram-style profiles with posts, workout-together requests (with a same-gender-only option), trainer booking, leaderboards.
 
 ```bash
-python3 -m http.server 8000   # then open http://localhost:8000
+python3 -m http.server 8000   # run locally, open http://localhost:8000
 node check.mjs                # logic self-check
+node build.mjs && npx wrangler deploy   # publish to Cloudflare Workers
 ```
 
-**New gym:** edit `GYM` at the top of `app.js` (name, currency, locale, plans, accent colour).
+**New gym:** edit `GYM` at the top of `app.js` (name, currency, plans, weekly goals, machines, photos).
 
-**Treadmill / scale tap:** write an NFC tag with one text record of JSON, e.g. `{"type":"run","km":5.2,"min":30,"kcal":310}` or `{"type":"scale","kg":71.4}`. Reading works in Chrome on Android (Web NFC).
+**NFC (Chrome on Android, Web NFC):**
+- Treadmill and scale (the gym's IoT units) send one text record of JSON: `{"type":"run","km":5.2,"min":30,"kcal":310}` or `{"type":"scale","kg":71.4}`.
+- Every other machine has a tag holding its id, e.g. `leg-press` (or `{"type":"machine","id":"leg-press"}`). Each tap logs one set, copying your last weight and reps on that machine; edit them in the app.
 
-**Not built yet:** backend, real sign-in (a profile picker stands in), payments, Strava / Google Health sync. Data lives in the browser's localStorage and starts as sample data.
+**Not built yet:** backend and real sign-in (each browser keeps its own copy of the data; a profile picker stands in for sign-in), payments, Strava / Google Health sync.
+
+Portraits: randomuser.me. Photographs: Wikimedia Commons, credited on the sign-in screen.
