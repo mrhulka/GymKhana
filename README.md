@@ -2,9 +2,10 @@
 
 A white-label app that digitises and gamifies a gym. Live demo (dummy gym, 10 trainers, 100 members): https://gymkhana.sajeshsoman6.workers.dev
 
-- **Owner (web and phone):** members, revenue and usage, renewals, team (attendance, clients, revenue, leave, level), leaderboards and the gym TV screen.
-- **Trainer (phone):** clock-in, attendance and leave, schedule, earnings, profile and rates.
-- **Member (phone):** weekly rings, streak, badges, activity feed with kudos, NFC tap logging, Instagram-style profiles with posts, workout-together requests (with a same-gender-only option), trainer booking, leaderboards.
+- **Owner (web and phone):** members, revenue and usage, renewals, team (attendance, clients, revenue, leave, level), roster (every trainer's weekly rotation and an hour-by-hour coverage grid that flags hours with no trainer), leaderboards and the gym TV screen.
+- **Trainer (phone):** clock-in, attendance and leave, a calendar of one-hour slots (block time, book clients in, cancel), weekly work hours (shifts may run past midnight for 24-hour gyms), earnings, profile and rates.
+- **Member (phone):** weekly rings, streak, badges, activity feed with kudos, NFC tap logging, Instagram-style profiles with posts, workout-together requests (with a same-gender-only option), trainer calendars with their work hours and free slots to book, leaderboards.
+- **Switch profile** from the top bar on any screen; recent profiles are remembered.
 
 ```bash
 python3 -m http.server 8000   # run locally, open http://localhost:8000

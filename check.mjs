@@ -1,6 +1,6 @@
 // node check.mjs — asserts the logic the screens depend on.
 import assert from 'node:assert/strict';
-import { age, expiring, board, revenueByMonth, seed, totals, streak, badges, canPair, parseTag, nextSet } from './app.js';
+import { age, expiring, board, revenueByMonth, seed, totals, streak, badges, canPair, parseTag, nextSet, dutyHours, slots } from './app.js';
 
 const t = '2026-12-16';
 assert.equal(age('2000-12-17', t), 25);
@@ -45,7 +45,20 @@ for (const bad of ['', 'toaster', '{"type":"scale","kg":-1}', '{"type":"run","mi
 assert.deepEqual(nextSet([], 'a', 'smith'), { kg: 20, reps: 10 });
 assert.deepEqual(nextSet([{ memberId: 'a', machine: 'smith', kg: 40, reps: 8, ts: 2 }, { memberId: 'a', machine: 'smith', kg: 30, reps: 12, ts: 1 }], 'a', 'smith'), { kg: 40, reps: 8 });
 
+// shifts: 2026-12-14 is a Monday (1). Night shift Mon 22 to 6 spills into Tuesday morning.
+const night = { id: 'n', leaves: [], roster: [null, [22, 6], null, null, null, null, [9, 12]] };
+assert.deepEqual(dutyHours(night, '2026-12-14'), [22, 23]);
+assert.deepEqual(dutyHours(night, '2026-12-15'), [0, 1, 2, 3, 4, 5]);
+assert.deepEqual(dutyHours(night, '2026-12-16'), []);
+assert.deepEqual(dutyHours({ ...night, leaves: [{ status: 'approved', from: '2026-12-14', to: '2026-12-14' }] }, '2026-12-15'), []);
+assert.deepEqual(dutyHours({ ...night, leaves: [{ status: 'pending', from: '2026-12-14', to: '2026-12-14' }] }, '2026-12-14'), [22, 23]);
+const sl = slots([{ trainerId: 'n', date: '2026-12-19', time: '10:00', memberId: 'm1' }, { trainerId: 'n', date: '2026-12-19', time: '11:00', kind: 'block' }], night, '2026-12-19', new Date('2026-12-19T09:30'));
+assert.deepEqual(sl.map((x) => x.state), ['past', 'booked', 'blocked']);
+
 const s = seed(t);
+for (const b of s.bookings) assert.ok(dutyHours(s.trainers.find((x) => x.id === b.trainerId), b.date).includes(+b.time.slice(0, 2)), 'seed booking inside shift');
+assert.equal(new Set(s.bookings.map((b) => b.trainerId + b.date + b.time)).size, s.bookings.length, 'no double booking');
+assert.ok(s.bookings.filter((b) => b.date >= t).length > 50);
 assert.equal(s.members.length, 100);
 assert.equal(s.trainers.length, 10);
 assert.equal(s.members.filter((m) => m.gender === 'F').length, 50);

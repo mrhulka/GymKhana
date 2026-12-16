@@ -123,6 +123,27 @@ export function nextSet(sets, memberId, machine) {
   return last ? { kg: last.kg, reps: last.reps } : { kg: 20, reps: 10 };
 }
 
+// ---- Trainer calendars ----
+// A trainer's roster is 7 entries, Sunday first: [startHour, endHour] or null for a day off.
+// end < start means the shift runs past midnight (22 to 6), which a 24-hour gym needs.
+export const hh = (h) => `${String(h).padStart(2, '0')}:00`;
+export const shiftLabel = (s) => (s ? `${hh(s[0])} to ${hh(s[1] % 24)}` : 'Off');
+const weekday = (d) => new Date(d + 'T00:00').getDay();
+export const onLeave = (tr, d) => tr.leaves.some((l) => l.status === 'approved' && d >= l.from && d <= l.to);
+export function dutyHours(tr, date) { // hours of `date` the trainer works, counting last night's shift
+  const out = new Set(), cur = tr.roster[weekday(date)], prev = addDays(date, -1), last = tr.roster[weekday(prev)];
+  if (cur && !onLeave(tr, date)) for (let h = cur[0]; h < (cur[1] > cur[0] ? cur[1] : 24); h++) out.add(h);
+  if (last && last[1] < last[0] && !onLeave(tr, prev)) for (let h = 0; h < last[1]; h++) out.add(h);
+  return [...out].sort((a, b) => a - b);
+}
+// One-hour slots on a day: free, booked (a member), blocked (trainer's own time) or past.
+export function slots(bookings, tr, date, now = new Date()) {
+  return dutyHours(tr, date).map((h) => {
+    const time = hh(h), b = bookings.find((x) => x.trainerId === tr.id && x.date === date && x.time === time), past = new Date(`${date}T${time}`) <= now;
+    return { h, time, booking: b, past, state: b ? (b.kind === 'block' ? 'blocked' : 'booked') : past ? 'past' : 'free' };
+  });
+}
+
 // ---- The dummy gym: 10 trainers, 100 members, deterministic ----
 export function seed(today) {
   let s = 7; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
@@ -157,6 +178,8 @@ export function seed(today) {
     ['Harpreet Gill', 'M', 'Boxing and conditioning', 'Master', 15, 1000, 11000], ['Tanya Mehra', 'F', 'Dance cardio', 'Beginner', 2, 400, 4500],
   ].map(([name, gender, focus, level, years, rateHour, rateMonth], i) => ({
     id: 't' + (i + 1), name, gender, focus, level, years, rateHour, rateMonth, photo: portrait(gender, 60 + i),
+    // 24-hour rotation: morning 5 to 13, evening 13 to 21, night 21 to 5; one day off a week
+    roster: Array.from({ length: 7 }, (_, d) => (d === i % 7 ? null : [[5, 13], [13, 21], [5, 13], [13, 21], [21, 5]][i % 5])),
     attendance: Array.from({ length: 45 }, (_, d) => addDays(today, -d - 1)).filter(() => r() > 0.12), leaves: [],
   }));
   trainers[1].leaves.push({ id: 'l1', from: addDays(today, 5), to: addDays(today, 7), reason: 'Family wedding', status: 'pending' });
@@ -185,9 +208,11 @@ export function seed(today) {
     for (let k = int(1, 9); k--;) posts.push({ id: `p${posts.length}`, memberId: m.id, img: int(0, GYM.photos.length - 1), caption: pick(CAPS), date: addDays(today, -int(0, 120)), likes: int(3, 60) });
   }
   for (const w of workouts) if (w.date >= addDays(today, -3)) w.kudos = Array.from({ length: int(0, 8) }, () => pick(members).id).filter((id, i, a) => id !== w.memberId && a.indexOf(id) === i);
-  for (let i = 0; i < 160; i++) {
-    const t = pick(trainers), m = pick(members), kind = r() < 0.8 ? 'session' : 'month', date = addDays(today, int(-120, 14));
-    const b = { id: 'b' + i, memberId: m.id, trainerId: t.id, date, time: `${String(pick([6, 7, 8, 17, 18, 19])).padStart(2, '0')}:00`, kind, amount: kind === 'session' ? t.rateHour : t.rateMonth };
+  for (let i = 0; i < 260; i++) {
+    const t = pick(trainers), m = pick(members), kind = r() < 0.85 ? 'session' : 'month', date = addDays(today, i < 120 ? int(0, 13) : int(-120, -1));
+    const hours = dutyHours(t, date), time = hours.length ? hh(pick(hours)) : null;
+    if (!time || bookings.some((b) => b.trainerId === t.id && b.date === date && b.time === time)) continue;
+    const b = { id: 'b' + i, memberId: m.id, trainerId: t.id, date, time, kind, amount: kind === 'session' ? t.rateHour : t.rateMonth };
     bookings.push(b);
     payments.push({ date, amount: b.amount, kind: 'pt', trainerId: t.id, memberId: m.id });
   }
@@ -210,7 +235,7 @@ export function seed(today) {
 
 // ---- Browser app ----
 if (typeof document !== 'undefined') {
-  const KEY = 'gymkhana:' + GYM.id + ':v3', SKEY = KEY + ':me';
+  const KEY = 'gymkhana:' + GYM.id + ':v4', SKEY = KEY + ':me', RKEY = KEY + ':recent';
   const today = () => iso(new Date());
   let db;
   try { db = JSON.parse(localStorage.getItem(KEY)) || seed(today()); } catch { db = seed(today()); }
@@ -219,7 +244,7 @@ if (typeof document !== 'undefined') {
   let session = null; // { role, id }
   try { session = JSON.parse(localStorage.getItem(SKEY)); } catch {}
 
-  const $app = document.getElementById('app'), $tabs = document.getElementById('tabs'), $dock = document.getElementById('dock'), $me = document.getElementById('me');
+  const $app = document.getElementById('app'), $tabs = document.getElementById('tabs'), $dock = document.getElementById('dock'), $me = document.getElementById('me'), $switch = document.getElementById('switcher');
   document.title = GYM.name;
   document.getElementById('wordmark').textContent = GYM.name;
 
@@ -244,8 +269,15 @@ if (typeof document !== 'undefined') {
   const stat = (label, value, tone = '') => `<div class="tile ${tone}"><span class="tile__label">${label}</span><span class="tile__value">${value}</span></div>`;
   const empty = (text) => `<p class="empty">${text}</p>`;
   const sameOnly = (p) => (p.gender === 'F' ? 'Trains with women only' : 'Trains with men only');
-  const clientsOf = (trId) => new Set(db.bookings.filter((b) => b.trainerId === trId && b.date >= addDays(today(), -29)).map((b) => b.memberId)).size;
+  const clientsOf = (trId) => new Set(db.bookings.filter((b) => b.trainerId === trId && b.memberId && b.date >= addDays(today(), -29)).map((b) => b.memberId)).size;
   const photo = (i) => GYM.photos[i] || GYM.photos[0];
+  const shiftOn = (tr, d) => tr.roster[new Date(d + 'T00:00').getDay()];
+  const onDutyNow = (tr) => dutyHours(tr, today()).includes(new Date().getHours());
+  const dutyChip = (tr) => onDutyNow(tr) ? '<span class="chip chip--go">On the floor now</span>' : `<span class="chip">${shiftOn(tr, today()) ? `Today ${shiftLabel(shiftOn(tr, today()))}` : 'Off today'}</span>`;
+  // Two weeks of days to pick from; `href` builds the link for a day.
+  const dayStrip = (sel, href, n = 14) => `<nav class="daystrip" aria-label="Day">${Array.from({ length: n }, (_, i) => addDays(today(), i)).map((d) => { const x = new Date(d + 'T00:00'); return `<a href="${href(d)}" ${d === sel ? 'aria-current="date"' : ''}><small>${i0(d)}</small><strong>${x.getDate()}</strong></a>`; }).join('')}</nav>`;
+  const i0 = (d) => d === today() ? 'Today' : new Date(d + 'T00:00').toLocaleDateString(GYM.locale, { weekday: 'short' });
+  const pickDay = (q) => { const d = q.get('d'); return d && d >= today() ? d : today(); };
   const postSrc = (p) => p.src || photo(p.img).src;
   function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2600); }
 
@@ -338,13 +370,33 @@ if (typeof document !== 'undefined') {
       const pending = db.trainers.flatMap((tr) => tr.leaves.filter((l) => l.status === 'pending').map((l) => ({ ...l, tr })));
       return `<div class="head"><h1>Team</h1><span class="sub">${db.trainers.length} trainers</span></div>
       ${pending.length ? `<section class="card card--alert"><h2>Leave waiting for you</h2>${pending.map((l) => `<div class="line">${who(l.tr)}<span>${date(l.from)} to ${date(l.to)}, ${esc(l.reason)}</span><span class="actions"><button class="btn btn--primary btn--sm" data-act="leave" data-t="${l.tr.id}" data-id="${l.id}" data-v="approved">Approve</button><button class="btn btn--ghost btn--sm" data-act="leave" data-t="${l.tr.id}" data-id="${l.id}" data-v="declined">Decline</button></span></div>`).join('')}</section>` : ''}
-      <div class="table-wrap card card--flush"><table><thead><tr><th>Trainer</th><th>Level</th><th class="num">Years</th><th class="num">Days in, this month</th><th class="num">Clients now</th><th class="num">PT revenue, this month</th><th class="num">Leave taken</th></tr></thead><tbody>
+      <div class="table-wrap card card--flush"><table><thead><tr><th>Trainer</th><th>Level</th><th class="num">Years</th><th class="num">Days in, this month</th><th class="num">Clients now</th><th class="num">PT revenue, this month</th><th class="num">Leave taken</th><th>Shift today</th></tr></thead><tbody>
       ${db.trainers.map((tr) => `<tr><td>${who(tr, `<br><span class="sub">${esc(tr.focus)}</span>`)}</td>
         <td><select aria-label="Level for ${esc(tr.name)}" data-act="level" data-t="${tr.id}">${LEVELS.map((l) => `<option ${l === tr.level ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
         <td class="num">${tr.years}</td><td class="num">${tr.attendance.filter((d) => d.startsWith(mk)).length}</td><td class="num">${clientsOf(tr.id)}</td>
         <td class="num">${money(db.payments.filter((p) => p.trainerId === tr.id && p.date.startsWith(mk)).reduce((s, p) => s + p.amount, 0))}</td>
-        <td class="num">${days(tr.leaves.filter((l) => l.status === 'approved').reduce((s, l) => s + daysBetween(l.from, l.to) + 1, 0))}</td></tr>`).join('')}
+        <td class="num">${days(tr.leaves.filter((l) => l.status === 'approved').reduce((s, l) => s + daysBetween(l.from, l.to) + 1, 0))}</td><td>${esc(shiftLabel(shiftOn(tr, today())))}</td></tr>`).join('')}
       </tbody></table></div>`;
+    },
+    roster(q) {
+      const d = pickDay(q), H = Array.from({ length: 24 }, (_, h) => h), DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      const rows = db.trainers.map((tr) => ({ tr, duty: new Set(dutyHours(tr, d)), sl: Object.fromEntries(slots(db.bookings, tr, d).map((x) => [x.h, x.state])) }));
+      const cover = H.map((h) => rows.filter((r) => r.duty.has(h)).length), gaps = H.filter((h) => !cover[h]);
+      const cell = (r, h) => !r.duty.has(h) ? '' : r.sl[h] === 'booked' ? 'is-booked' : r.sl[h] === 'blocked' ? 'is-blocked' : 'is-on';
+      return `<div class="head"><h1>Roster</h1><span class="sub">Trainers set their own hours. ${db.trainers.filter(onDutyNow).length} on the floor now.</span></div>
+      <section class="card"><h2>This week's rotation</h2><div class="table-wrap"><table><thead><tr><th>Trainer</th>${[1, 2, 3, 4, 5, 6, 0].map((w) => `<th>${DAYS[w]}</th>`).join('')}<th>Today</th></tr></thead><tbody>
+      ${db.trainers.map((tr) => `<tr><td>${who(tr)}</td>${[1, 2, 3, 4, 5, 6, 0].map((w) => `<td class="${tr.roster[w] ? '' : 'sub'}">${esc(shiftLabel(tr.roster[w]))}</td>`).join('')}
+        <td>${onLeave(tr, today()) ? '<span class="chip chip--burn">On leave</span>' : tr.attendance.includes(today()) ? '<span class="chip chip--go">Clocked in</span>' : onDutyNow(tr) ? '<span class="chip chip--burn">Due, not in</span>' : dutyChip(tr)}</td></tr>`).join('')}
+      </tbody></table></div></section>
+      <section class="card"><div class="head head--card"><h2>${esc(dayName(d))}, hour by hour</h2><span class="sub">${gaps.length ? `No trainer from ${gaps.map(hh).join(', ')}` : 'Every hour has a trainer'}</span></div>
+        ${dayStrip(d, (x) => `#/owner/roster?d=${x}`, 7)}
+        <div class="table-wrap"><div class="hours" role="table" aria-label="Trainer hours">
+          <div class="hours__row" role="row"><span role="columnheader"></span>${H.map((h) => `<small role="columnheader">${h % 3 ? '' : h}</small>`).join('')}</div>
+          ${rows.map((r) => `<div class="hours__row" role="row"><span role="rowheader">${esc(first(r.tr))}</span>${H.map((h) => `<i role="cell" class="${cell(r, h)}" title="${esc(first(r.tr))} ${hh(h)}: ${cell(r, h).slice(3) || 'off'}"></i>`).join('')}</div>`).join('')}
+          <div class="hours__row hours__cover" role="row"><span role="rowheader">On duty</span>${H.map((h) => `<b role="cell" class="${cover[h] ? '' : 'is-gap'}">${cover[h]}</b>`).join('')}</div>
+        </div></div>
+        <p class="legend"><span><i class="is-on"></i>Free</span><span><i class="is-booked"></i>Client booked</span><span><i class="is-blocked"></i>Blocked</span></p>
+      </section>`;
     },
     boards() {
       return `<div class="head"><h1>Leaderboards</h1><span class="sub">Put any board on the gym screens</span></div>
@@ -364,10 +416,10 @@ if (typeof document !== 'undefined') {
   const trainerViews = {
     today() {
       const tr = trainer(session.id), t = today(), mk = t.slice(0, 7), inToday = tr.attendance.includes(t);
-      const mine = db.bookings.filter((b) => b.trainerId === tr.id && b.date === t).sort((a, b) => a.time.localeCompare(b.time));
+      const mine = db.bookings.filter((b) => b.trainerId === tr.id && b.memberId && b.date === t).sort((a, b) => a.time.localeCompare(b.time));
       const last30 = Array.from({ length: 30 }, (_, i) => addDays(t, i - 29));
       return `<section class="hero-card">
-        <p class="sub">${esc(dayName(t))}</p><h1>${inToday ? `On the floor, ${esc(first(tr))}` : `Morning, ${esc(first(tr))}`}</h1>
+        <p class="sub">${esc(dayName(t))} · Shift ${esc(shiftLabel(shiftOn(tr, t)))}</p><h1>${inToday ? `On the floor, ${esc(first(tr))}` : `Morning, ${esc(first(tr))}`}</h1>
         <button class="btn btn--primary btn--xl" data-act="clock" ${inToday ? 'disabled' : ''}>${icon('clock')}${inToday ? 'Clocked in' : 'Clock in'}</button>
         <div class="tiles tiles--3">${stat('Days in this month', tr.attendance.filter((d) => d.startsWith(mk)).length, 'tile--go')}${stat('Sessions today', mine.length)}${stat('Clients now', clientsOf(tr.id))}</div>
       </section>
@@ -383,11 +435,28 @@ if (typeof document !== 'undefined') {
         ${tr.leaves.map((l) => `<div class="line card"><span>${date(l.from)} to ${date(l.to)}<br><span class="sub">${esc(l.reason)}</span></span><span class="chip ${l.status === 'approved' ? 'chip--go' : l.status === 'declined' ? 'chip--burn' : ''}">${l.status}</span></div>`).join('')}
       </section>`;
     },
-    schedule() {
-      const tr = trainer(session.id), t = today();
-      const up = db.bookings.filter((b) => b.trainerId === tr.id && b.date >= t).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
-      return `<div class="head"><h1>Schedule</h1><span class="sub">${up.length} coming up</span></div>
-      ${[...new Set(up.map((b) => b.date))].map((d) => `<section><h2>${esc(dayName(d))}</h2>${up.filter((b) => b.date === d).map((b) => `<div class="slot card"><span class="slot__time">${b.time}</span>${who(member(b.memberId), `<br><span class="sub">${b.kind === 'month' ? 'Monthly plan starts' : 'One hour'}</span>`)}<span class="slot__amt">${money(b.amount)}</span></div>`).join('')}</section>`).join('') || empty('No bookings yet. Members book you from the Trainers tab.')}`;
+    schedule(q) {
+      const tr = trainer(session.id), d = pickDay(q), list = slots(db.bookings, tr, d);
+      const free = list.filter((x) => x.state === 'free'), DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      const hourOpts = (sel, off) => `${off ? `<option value="" ${sel == null ? 'selected' : ''}>Off</option>` : ''}${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${sel === h ? 'selected' : ''}>${hh(h)}</option>`).join('')}`;
+      return `<div class="head"><h1>Calendar</h1><span class="sub">${list.filter((x) => x.state === 'booked').length} booked, ${free.length} free</span></div>
+      ${dayStrip(d, (x) => `#/trainer/schedule?d=${x}`)}
+      <p class="sub">${esc(dayName(d))}: ${onLeave(tr, d) ? 'on leave' : `shift ${esc(shiftLabel(shiftOn(tr, d)))}`}</p>
+      <section class="stack">${list.map((x) => `<div class="slot card slot--${x.state}"><span class="slot__time">${x.time}</span>
+        ${x.state === 'booked' ? who(member(x.booking.memberId), `<br><span class="sub">${x.booking.kind === 'month' ? 'Monthly plan' : 'One hour'}, ${money(x.booking.amount)}</span>`)
+          : x.state === 'blocked' ? `<span>${esc(x.booking.note || 'Blocked')}</span>` : `<span class="sub">${x.state === 'past' ? 'Gone' : 'Free for members to book'}</span>`}
+        ${x.state === 'free' ? `<button class="btn btn--ghost btn--sm" data-act="block" data-d="${d}" data-time="${x.time}">Block</button>`
+          : x.state === 'blocked' ? `<button class="btn btn--ghost btn--sm" data-act="unbook" data-id="${x.booking.id}">Free it</button>`
+          : x.state === 'booked' && !x.past ? `<button class="btn btn--ghost btn--sm" data-act="unbook" data-id="${x.booking.id}" aria-label="Cancel ${esc(member(x.booking.memberId).name)}">Cancel</button>` : '<span></span>'}</div>`).join('') || empty('No working hours on this day. Set your hours below.')}</section>
+      ${free.length ? `<section><h2>Book a client in</h2><form class="stack card" data-form="tbook"><input type="hidden" name="date" value="${d}">
+        <div class="row"><label class="field">Time<select name="time">${free.map((x) => `<option>${x.time}</option>`).join('')}</select></label>
+        <label class="field">For<select name="kind"><option value="session">One hour, ${money(tr.rateHour)}</option><option value="month">One month, ${money(tr.rateMonth)}</option></select></label></div>
+        <label class="field">Member<select name="member">${[...db.members].sort((a, b) => a.name.localeCompare(b.name)).map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select></label>
+        <button class="btn btn--primary">Add to calendar</button></form></section>` : ''}
+      <section><h2>Work hours</h2><form class="stack card" data-form="roster">
+        <p class="sub">Your weekly rotation. Members see it on your card, and the owner sees it on the roster. A shift can run past midnight.</p>
+        ${[1, 2, 3, 4, 5, 6, 0].map((w) => `<div class="roster-row"><strong>${DAYS[w]}</strong><label class="field"><span class="visually-hidden">${DAYS[w]} start</span><select name="s${w}">${hourOpts(tr.roster[w]?.[0], true)}</select></label><span class="sub">to</span><label class="field"><span class="visually-hidden">${DAYS[w]} end</span><select name="e${w}">${hourOpts(tr.roster[w]?.[1] ?? 0)}</select></label></div>`).join('')}
+        <button class="btn btn--primary">Save hours</button></form></section>`;
     },
     earnings() {
       const tr = trainer(session.id), t = today(), mk = t.slice(0, 7), mine = db.payments.filter((p) => p.trainerId === tr.id);
@@ -412,7 +481,7 @@ if (typeof document !== 'undefined') {
           <button class="btn btn--primary">Save</button>
           <p class="sub">Members see these on the Trainers tab. Your level is set by the owner.</p>
         </form></section>
-      <section><button class="btn btn--ghost btn--block" data-act="signout">${icon('swap')}Switch profile</button></section>`;
+      <section><button class="btn btn--ghost btn--block" popovertarget="switcher">${icon('swap')}Switch profile</button></section>`;
     },
   };
 
@@ -490,18 +559,15 @@ if (typeof document !== 'undefined') {
         <div class="people">${list.map((m) => `<a class="person card" href="#/member/people/${m.id}">${avatar(m, 'avatar--lg')}<strong>${esc(m.name)}</strong><span class="sub">${m.shareStats ? `${icon('flame')}${days(streak(db.workouts, m.id, t))}` : 'Stats private'}</span>${m.openToTrain && canPair(me, m) ? '<span class="chip chip--go">Open to train</span>' : m.trainWith === 'same' && m.gender !== me.gender ? `<span class="chip">${sameOnly(m)}</span>` : ''}</a>`).join('') || empty('Nobody by that name.')}</div>
       </section>`;
     },
-    trainers() {
-      const t = today();
-      return `<div class="head"><h1>Trainers</h1><span class="sub">Book an hour or a month</span></div>
+    trainers(q, arg) {
+      const tr = trainer(arg);
+      if (tr) return trainerCal(tr, pickDay(q));
+      return `<div class="head"><h1>Trainers</h1><span class="sub">Open a calendar and book a free hour</span></div>
       <div class="coaches">${db.trainers.map((tr) => `<article class="coach card">
         <div class="coach__top">${avatar(tr, 'avatar--xl')}<div><h2>${esc(tr.name)}</h2><p class="sub">${esc(tr.focus)}</p><span class="level level--${LEVELS.indexOf(tr.level)}">${esc(tr.level)}</span></div></div>
         <dl class="facts"><div><dt>Experience</dt><dd>${tr.years}<small>${tr.years === 1 ? 'yr' : 'yrs'}</small></dd></div><div><dt>Clients</dt><dd>${clientsOf(tr.id)}</dd></div><div><dt>Hour</dt><dd>${money(tr.rateHour)}</dd></div><div><dt>Month</dt><dd>${money(tr.rateMonth)}</dd></div></dl>
-        <details><summary class="btn btn--primary btn--block">Book ${esc(first(tr))}</summary>
-          <form class="stack" data-form="book" data-t="${tr.id}">
-            <div class="row"><label class="field">Date<input name="date" type="date" required min="${t}" value="${addDays(t, 1)}"></label><label class="field">Time<input name="time" type="time" required value="07:00" step="900"></label></div>
-            <label class="field">For<select name="kind"><option value="session">One hour, ${money(tr.rateHour)}</option><option value="month">One month, ${money(tr.rateMonth)}</option></select></label>
-            <button class="btn btn--primary">Confirm booking</button>
-          </form></details>
+        <div class="chips">${dutyChip(tr)}</div>
+        <a class="btn btn--primary btn--block" href="#/member/trainers/${tr.id}">${icon('calendar')}Calendar and booking</a>
       </article>`).join('')}</div>`;
     },
     ranks(q) {
@@ -512,14 +578,14 @@ if (typeof document !== 'undefined') {
     },
     me() {
       const me = member(session.id), t = today(), left = daysBetween(t, me.expiry);
-      const mine = db.bookings.filter((b) => b.memberId === me.id && b.date >= t).sort((a, b) => a.date.localeCompare(b.date));
+      const mine = db.bookings.filter((b) => b.memberId === me.id && b.date >= t).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
       return `${profileView(me)}
       <section><h2>Membership</h2><div class="card plan">
         <div class="plan__top"><strong>${plan(me.plan).name}</strong><span class="chip ${left < 7 ? 'chip--burn' : 'chip--go'}">${left < 0 ? `Lapsed ${date(me.expiry)}` : `${days(left)} left`}</span></div>
         <div class="meter"><span style="--p:${Math.max(0, Math.min(1, left / (plan(me.plan).months * 30)))}"></span></div>
         <div class="actions">${GYM.plans.map((p) => `<button class="btn ${p.id === me.plan ? 'btn--primary' : 'btn--ghost'} btn--sm" data-act="renew" data-p="${p.id}">Renew ${p.name}, ${money(p.price)}</button>`).join('')}</div>
         <p class="sub">Renewal adds time to the end of your plan. Pay at the desk until online payment is set up.</p></div></section>
-      <section><h2>Trainer bookings</h2>${mine.map((b) => `<div class="slot card"><span class="slot__time">${date(b.date)}<br>${b.time}</span>${who(trainer(b.trainerId), `<br><span class="sub">${b.kind === 'month' ? 'One month' : 'One hour'}</span>`)}<span class="slot__amt">${money(b.amount)}</span></div>`).join('') || empty('No sessions booked. Find a trainer in the Trainers tab.')}</section>
+      <section><h2>Trainer bookings</h2>${mine.map((b) => `<div class="slot card"><span class="slot__time">${date(b.date)}<br>${b.time}</span>${who(trainer(b.trainerId), `<br><span class="sub">${b.kind === 'month' ? 'One month' : 'One hour'}</span>`)}<button class="btn btn--ghost btn--sm" data-act="unbook" data-id="${b.id}">Cancel</button></div>`).join('') || empty('No sessions booked. Find a trainer in the Trainers tab.')}</section>
       <section id="settings"><h2>Settings</h2><form class="stack card" data-form="settings">
         <label class="field">Bio<textarea name="bio" maxlength="140">${esc(me.bio)}</textarea></label>
         <label class="field">Profile photo<input name="photo" type="file" accept="image/*" capture="user"></label>
@@ -528,9 +594,23 @@ if (typeof document !== 'undefined') {
         <label class="check"><input type="checkbox" name="shareStats" ${me.shareStats ? 'checked' : ''}> Show my stats to other members</label>
         <button class="btn btn--primary">Save settings</button>
       </form></section>
-      <section><button class="btn btn--ghost btn--block" data-act="signout">${icon('swap')}Switch profile</button></section>`;
+      <section><button class="btn btn--ghost btn--block" popovertarget="switcher">${icon('swap')}Switch profile</button></section>`;
     },
   };
+
+  // A trainer's week and free hours, as members see them. Free hours are radio buttons in one booking form.
+  function trainerCal(tr, d) {
+    const list = slots(db.bookings, tr, d), free = list.filter((x) => x.state === 'free'), DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    return `<a class="back" href="#/member/trainers">${icon('back')}Trainers</a>
+    <div class="coach__top">${avatar(tr, 'avatar--xl')}<div><h1>${esc(tr.name)}</h1><p class="sub">${esc(tr.focus)} · ${money(tr.rateHour)} an hour</p>${dutyChip(tr)}</div></div>
+    <section><h2>Work hours</h2><ul class="week">${[1, 2, 3, 4, 5, 6, 0].map((w) => `<li class="${tr.roster[w] ? '' : 'is-off'}"><strong>${DAYS[w]}</strong><span>${esc(shiftLabel(tr.roster[w]))}</span></li>`).join('')}</ul></section>
+    <section><h2>Book an hour</h2>${dayStrip(d, (x) => `#/member/trainers/${tr.id}?d=${x}`)}
+    ${list.length ? `<form class="stack" data-form="book" data-t="${tr.id}"><input type="hidden" name="date" value="${d}">
+      <div class="slotgrid">${list.map((x) => `<label class="pickslot ${x.state}"><input type="radio" name="time" value="${x.time}" required ${x.state === 'free' ? '' : 'disabled'}><span>${x.time}<small>${x.state === 'free' ? 'Free' : x.state === 'past' ? 'Gone' : x.booking?.memberId === session.id ? 'Yours' : 'Taken'}</small></span></label>`).join('')}</div>
+      ${free.length ? `<label class="field">For<select name="kind"><option value="session">One hour, ${money(tr.rateHour)}</option><option value="month">One month, ${money(tr.rateMonth)}</option></select></label>
+      <button class="btn btn--primary btn--block">Book ${esc(first(tr))}</button>` : '<p class="empty">Fully booked this day. Try another day.</p>'}</form>`
+    : empty(onLeave(tr, d) ? `${esc(first(tr))} is on leave this day.` : `${esc(first(tr))} is off this day. Pick another day.`)}</section>`;
+  }
 
   function medals(id) {
     return `<ul class="medals">${badges(db, id, today()).map((b) => `<li class="medal ${b.won ? 'is-won' : ''}" title="${esc(b.how)}"><span class="medal__disc">${b.mark}</span><span class="medal__name">${b.name}</span><span class="visually-hidden">${b.won ? 'earned' : 'locked'}: ${b.how}</span></li>`).join('')}</ul>`;
@@ -566,18 +646,33 @@ if (typeof document !== 'undefined') {
   }
 
   // ---- Profile picker (stands in for sign-in) ----
+  const OWNER = { id: 'owner', name: 'Owner' };
+  const profileOf = (role, id) => (role === 'owner' ? OWNER : role === 'trainer' ? trainer(id) : member(id));
+  const pickBtn = (role, p) => `<button class="pick" data-act="signin" data-role="${role}" data-id="${p.id}" ${session?.id === p.id ? 'aria-current="true"' : ''}>${avatar(p, 'avatar--lg')}<span>${esc(first(p))}</span>${role === 'owner' ? '' : `<small>${role}</small>`}</button>`;
+  let recent = [];
+  try { recent = JSON.parse(localStorage.getItem(RKEY)) || []; } catch {}
+  const recentPicks = () => recent.map((r) => [r.role, profileOf(r.role, r.id)]).filter(([, p]) => p).map(([role, p]) => pickBtn(role, p)).join('');
+  const memberSelect = () => `<form class="row" data-form="signin-member"><label class="field"><span class="visually-hidden">Any member</span><select name="id">${[...db.members].sort((a, b) => a.name.localeCompare(b.name)).map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select></label><button class="btn btn--ghost">Go</button></form>`;
+  // The switcher sheet opens from the header on every screen, so trying each profile is one tap.
+  const switcher = () => `<div class="switcher__head"><h2>Switch profile</h2><button class="btn btn--ghost btn--sm" popovertarget="switcher" popovertargetaction="hide">Close</button></div>
+    ${recent.length ? `<h3>Recent</h3><div class="picks">${recentPicks()}</div>` : ''}
+    <h3>Owner and trainers</h3><div class="picks">${pickBtn('owner', OWNER)}${db.trainers.map((t) => pickBtn('trainer', t)).join('')}</div>
+    <h3>Members</h3><div class="picks">${db.members.filter((_, i) => i % 9 === 0).map((m) => pickBtn('member', m)).join('')}</div>${memberSelect()}`;
   function signin() {
-    const pickBtn = (role, p) => `<button class="pick" data-act="signin" data-role="${role}" data-id="${p.id}">${avatar(p, 'avatar--lg')}<span>${esc(first(p))}</span></button>`;
-    return `<section class="welcome"><h1>${esc(GYM.name)}</h1><p class="lead">Choose a profile to try the app.</p></section>
+    return `<section class="welcome"><h1>${esc(GYM.name)}</h1><p class="lead">Choose a profile to try the app. Switch any time from the top bar.</p></section>
+    ${recent.length ? `<section><h2>Recent</h2><div class="picks">${recentPicks()}</div></section>` : ''}
     <section class="card"><h2>Owner</h2><p class="sub">Web and phone. Members, money, team and gym screens.</p><button class="btn btn--primary" data-act="signin" data-role="owner" data-id="owner">${icon('chart')}Continue as owner</button></section>
     <section><h2>Trainers</h2><div class="picks">${db.trainers.map((t) => pickBtn('trainer', t)).join('')}</div></section>
     <section><h2>Members</h2><div class="picks">${db.members.filter((_, i) => i % 9 === 0).map((m) => pickBtn('member', m)).join('')}</div>
-      <form class="row" data-form="signin-member"><label class="field"><span class="visually-hidden">Any member</span><select name="id">${[...db.members].sort((a, b) => a.name.localeCompare(b.name)).map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select></label><button class="btn btn--ghost">Continue</button></form></section>
+      ${memberSelect()}</section>
     <p class="credits">A dummy gym with ${db.trainers.length} trainers and ${db.members.length} members. Portraits from randomuser.me. Photographs from Wikimedia Commons: ${GYM.photos.map((p) => `<a href="${p.href}">${esc(p.credit)}</a>`).join(', ')}.</p>`;
   }
   function signinAs(role, id) {
     session = { role, id };
-    try { localStorage.setItem(SKEY, JSON.stringify(session)); } catch {}
+    recent = [{ role, id }, ...recent.filter((r) => r.id !== id)].slice(0, 6);
+    try { localStorage.setItem(SKEY, JSON.stringify(session)); localStorage.setItem(RKEY, JSON.stringify(recent)); } catch {}
+    $switch.hidePopover?.();
+    toast(`You are now ${profileOf(role, id).name}.`);
     location.hash = `#/${role}/`;
     route();
   }
@@ -600,8 +695,8 @@ if (typeof document !== 'undefined') {
 
   // ---- Router ----
   const NAV = {
-    owner: [['overview', 'Overview', 'chart'], ['members', 'Members', 'people'], ['expiring', 'Renewals', 'calendar'], ['team', 'Team', 'dumbbell'], ['boards', 'Leaderboards', 'trophy'], ['tv', 'Gym screen', 'trophy']],
-    trainer: [['today', 'Today', 'home'], ['schedule', 'Schedule', 'calendar'], ['earnings', 'Earnings', 'wallet'], ['profile', 'Profile', 'user']],
+    owner: [['overview', 'Overview', 'chart'], ['members', 'Members', 'people'], ['expiring', 'Renewals', 'calendar'], ['team', 'Team', 'dumbbell'], ['roster', 'Roster', 'clock'], ['boards', 'Leaderboards', 'trophy'], ['tv', 'Gym screen', 'trophy']],
+    trainer: [['today', 'Today', 'home'], ['schedule', 'Calendar', 'calendar'], ['earnings', 'Earnings', 'wallet'], ['profile', 'Profile', 'user']],
     member: [['home', 'Home', 'home'], ['people', 'People', 'people'], ['tap', 'Tap', 'tap'], ['trainers', 'Trainers', 'dumbbell'], ['ranks', 'Ranks', 'trophy']],
   };
   const VIEWS = { owner, trainer: trainerViews, member: memberViews };
@@ -615,7 +710,7 @@ if (typeof document !== 'undefined') {
     if (!valid) {
       session = null;
       document.body.classList.add('phone', 'signin');
-      $tabs.innerHTML = $me.innerHTML = $dock.innerHTML = '';
+      $tabs.innerHTML = $me.innerHTML = $dock.innerHTML = $switch.innerHTML = '';
       $app.innerHTML = signin();
       return;
     }
@@ -625,8 +720,9 @@ if (typeof document !== 'undefined') {
     const phone = role !== 'owner';
     document.body.classList.add(phone ? 'phone' : 'web');
     const prof = role === 'owner' ? null : role === 'trainer' ? trainer(session.id) : member(session.id);
-    $me.innerHTML = role === 'owner' ? `<span class="sub">Owner</span><button class="btn btn--ghost btn--sm" data-act="signout">${icon('swap')}Switch</button>`
-      : `<a class="me__link" href="#/${role}/${role === 'member' ? 'me' : 'profile'}" aria-label="Your profile">${avatar(prof)}</a>`;
+    $me.innerHTML = `<button class="btn btn--ghost btn--sm" popovertarget="switcher">${icon('swap')}Switch</button>${role === 'owner' ? '<span class="sub">Owner</span>'
+      : `<a class="me__link" href="#/${role}/${role === 'member' ? 'me' : 'profile'}" aria-label="Your profile">${avatar(prof)}</a>`}`;
+    $switch.innerHTML = switcher();
     const nav = NAV[role].map(([k, l, ic]) => `<a href="#/${k === 'tv' ? 'tv' : `${role}/${k}`}" ${k === page ? 'aria-current="page"' : ''} class="${k === 'tap' ? 'is-tap' : ''}">${icon(ic)}<span>${l}</span></a>`).join('');
     $tabs.innerHTML = phone ? '' : nav;
     $dock.innerHTML = phone ? nav : '';
@@ -673,6 +769,14 @@ if (typeof document !== 'undefined') {
         save(); el.classList.toggle('is-on', i < 0); el.setAttribute('aria-pressed', i < 0); el.lastElementChild.textContent = `${w.kudos.length} kudos`; return;
       }
       case 'source': db.sources[d.k] = !db.sources[d.k]; return done(db.sources[d.k] ? 'Marked connected. Sync starts once the gym server is live.' : 'Disconnected.');
+      case 'block': db.bookings.push({ id: 'b' + Date.now(), memberId: null, trainerId: session.id, date: d.d, time: d.time, kind: 'block', amount: 0 }); return done(`${d.time} blocked.`);
+      case 'unbook': {
+        const b = db.bookings.find((x) => x.id === d.id);
+        if (b.memberId && !confirm(`Cancel ${first(member(b.memberId))}'s session at ${b.time}?`)) return;
+        db.bookings = db.bookings.filter((x) => x !== b);
+        if (b.memberId) db.payments = db.payments.filter((p) => !(p.bookingId === b.id));
+        return done(b.memberId ? 'Session cancelled.' : `${b.time} is free again.`);
+      }
       case 'del-set': db.sets = db.sets.filter((x) => x.id !== d.id); return done('Set removed.');
       case 'demo': return applyTag(d.tag);
       case 'fullscreen': document.documentElement.requestFullscreen?.(); return;
@@ -748,12 +852,20 @@ if (typeof document !== 'undefined') {
         db.requests.push({ id: 'r' + Date.now(), from: me.id, to: p.id, date: v.date, time: v.time, status: 'pending' });
         return done(`Asked ${first(p)} to train, ${when(v)}.`);
       }
-      case 'book': {
-        if (!future()) return toast('Pick a time that has not passed yet.');
-        const trn = trainer(f.dataset.t), amount = v.kind === 'month' ? trn.rateMonth : trn.rateHour;
-        db.bookings.push({ id: 'b' + Date.now(), memberId: me.id, trainerId: trn.id, date: v.date, time: v.time, kind: v.kind, amount });
-        db.payments.push({ date: t, amount, kind: 'pt', trainerId: trn.id, memberId: me.id });
-        return done(`Booked ${first(trn)}, ${when(v)}.`);
+      case 'book': case 'tbook': {
+        const trn = kind === 'book' ? trainer(f.dataset.t) : tr, client = kind === 'book' ? me : member(v.member);
+        const slot = slots(db.bookings, trn, v.date).find((x) => x.time === v.time);
+        if (!slot || slot.state !== 'free') return toast('That hour was just taken. Pick another.');
+        const amount = v.kind === 'month' ? trn.rateMonth : trn.rateHour, id = 'b' + Date.now();
+        db.bookings.push({ id, memberId: client.id, trainerId: trn.id, date: v.date, time: v.time, kind: v.kind, amount });
+        db.payments.push({ date: t, amount, kind: 'pt', trainerId: trn.id, memberId: client.id, bookingId: id });
+        return done(kind === 'book' ? `Booked ${first(trn)}, ${when(v)}.` : `${first(client)} booked in, ${when(v)}.`);
+      }
+      case 'roster': {
+        const roster = Array.from({ length: 7 }, (_, w) => (v['s' + w] === '' ? null : [+v['s' + w], +v['e' + w]]));
+        if (roster.some((x) => x && x[0] === x[1])) return toast('A shift needs different start and end hours.');
+        tr.roster = roster;
+        return done('Work hours saved. Members see them now.');
       }
     }
   });

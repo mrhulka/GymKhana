@@ -316,6 +316,53 @@ body.tv .ranks__v, body.tv .ranks__n { font-size: clamp(1.4rem, 2.4vw, 2.8rem); 
 .tv__foot { display: flex; justify-content: space-between; align-items: center; color: var(--color-muted); padding-top: var(--space-lg); }
 .tv__foot .btn { opacity: 0.6; }
 
+/* Calendars: day strip, slots, rotation, roster grid */
+.daystrip { display: flex; gap: var(--space-xs); overflow-x: auto; scrollbar-width: none; padding-block: var(--space-2xs) var(--space-sm); }
+.daystrip a { flex: none; display: grid; justify-items: center; gap: var(--space-3xs); min-width: 56px; padding: var(--space-xs) 0; border-radius: var(--radius-well); background: var(--color-paper-2); color: var(--color-muted); text-decoration: none; transition: background-color var(--dur-short) var(--ease-out), color var(--dur-short) var(--ease-out); }
+.daystrip small { font-size: var(--text-xs); font-weight: 600; }
+.daystrip strong { font-family: var(--font-display); font-size: var(--text-xl); line-height: 1; color: var(--color-ink); }
+.daystrip a:hover { color: var(--color-ink); }
+.daystrip a[aria-current] { background: var(--color-accent); color: var(--color-accent-ink); }
+.daystrip a[aria-current] strong { color: var(--color-accent-ink); }
+.slot--blocked, .slot--past { opacity: 0.6; }
+.slot--blocked .slot__time, .slot--past .slot__time { color: var(--color-muted); }
+.slotgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: var(--space-xs); }
+.pickslot { position: relative; }
+.pickslot input { position: absolute; inset: 0; opacity: 0; }
+.pickslot span { display: grid; justify-items: center; padding: var(--space-xs) 0; border-radius: var(--radius-well); border: var(--rule-hair) solid var(--color-rule); background: var(--color-paper-2); font-family: var(--font-display); font-weight: 700; font-size: var(--text-lg); cursor: pointer; transition: background-color var(--dur-short) var(--ease-out), transform var(--dur-micro) var(--ease-out); }
+.pickslot small { font-family: var(--font-body); font-weight: 600; font-size: var(--text-xs); color: var(--color-accent); }
+.pickslot:active span { transform: scale(0.96); }
+.pickslot input:checked + span { background: var(--color-accent); color: var(--color-accent-ink); border-color: var(--color-accent); }
+.pickslot input:checked + span small { color: var(--color-accent-ink); }
+.pickslot input:focus-visible + span { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.pickslot input:disabled + span { cursor: not-allowed; opacity: 0.4; text-decoration: line-through; }
+.pickslot input:disabled + span small { color: var(--color-muted); }
+.week { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--space-2xs); }
+.week li { display: grid; gap: var(--space-3xs); padding: var(--space-xs) var(--space-2xs); border-radius: var(--radius-well); background: color-mix(in oklab, var(--color-accent) 14%, var(--color-paper-2)); text-align: center; font-size: var(--text-xs); }
+.week li.is-off { background: var(--color-paper-2); color: var(--color-muted); }
+.roster-row { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: var(--space-xs); }
+.hours { display: grid; gap: var(--space-3xs); min-width: 640px; }
+.hours__row { display: grid; grid-template-columns: 96px repeat(24, minmax(0, 1fr)); gap: var(--space-3xs); align-items: center; }
+.hours__row > span { font-size: var(--text-sm); font-weight: 600; }
+.hours small { font-size: var(--text-xs); color: var(--color-muted); }
+.hours i, .legend i { display: block; height: 22px; border-radius: 4px; background: var(--color-paper-2); }
+.hours i.is-on, .legend i.is-on { background: color-mix(in oklab, var(--color-accent) 35%, var(--color-paper-3)); }
+.hours i.is-booked, .legend i.is-booked { background: var(--color-accent); }
+.hours i.is-blocked, .legend i.is-blocked { background: var(--color-muted); }
+.hours__cover b { text-align: center; font-size: var(--text-xs); color: var(--color-muted); }
+.hours__cover b.is-gap { color: var(--color-burn); }
+.legend { display: flex; gap: var(--space-md); flex-wrap: wrap; font-size: var(--text-xs); color: var(--color-muted); margin-top: var(--space-sm); }
+.legend span { display: inline-flex; align-items: center; gap: var(--space-2xs); }
+.legend i { width: 14px; height: 14px; }
+
+/* Profile switcher sheet */
+.switcher { inset: auto 0 0 0; width: min(100%, 560px); max-height: 80dvh; margin: 0 auto; padding: var(--space-lg) var(--gutter) calc(var(--space-lg) + env(safe-area-inset-bottom)); border: 0; border-radius: var(--radius-card) var(--radius-card) 0 0; background: var(--color-paper); color: var(--color-ink); overflow-y: auto; box-shadow: var(--shadow-card); }
+.switcher::backdrop { background: var(--color-scrim); }
+.switcher__head { display: flex; justify-content: space-between; align-items: center; }
+.switcher h3 { margin: var(--space-md) 0 var(--space-2xs); font-size: var(--text-sm); color: var(--color-muted); }
+.pick small { font-size: var(--text-xs); font-weight: 500; color: var(--color-muted); text-transform: capitalize; }
+.pick[aria-current] .avatar { box-shadow: 0 0 0 3px var(--color-accent); }
+
 .toast { position: fixed; left: 50%; bottom: calc(112px + env(safe-area-inset-bottom)); z-index: var(--z-toast); translate: -50% 0; max-width: calc(100% - 32px); background: var(--color-ink); color: var(--color-paper); border-radius: var(--radius-pill); padding: var(--space-sm) var(--space-lg); font-size: var(--text-sm); font-weight: 600; opacity: 0; transform: translateY(8px); pointer-events: none; transition: opacity var(--dur-short) var(--ease-out), transform var(--dur-short) var(--ease-out); }
 .toast.on { opacity: 1; transform: none; }
 
