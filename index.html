@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gym</title>
+<meta name="description" content="Members, trainers, renewals and leaderboards for your gym, in one app.">
+<meta name="theme-color" content="#120d0b">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://api.fontshare.com/v2/css?f[]=boska@500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="bar">
+  <div class="container bar__row">
+    <a class="wordmark" href="#/owner/overview" id="wordmark">Gym</a>
+    <nav class="roles" aria-label="View as">
+      <a href="#/owner/overview" data-role="owner">Owner</a>
+      <a href="#/trainer/attendance" data-role="trainer">Trainer</a>
+      <a href="#/member/activity" data-role="member">Member</a>
+      <a href="#/tv" data-role="tv">Gym screen</a>
+    </nav>
+  </div>
+  <div class="container"><nav class="tabs" id="tabs" aria-label="Sections"></nav></div>
+</header>
+<main class="container" id="app">
+  <noscript><p class="empty">This app needs JavaScript to run.</p></noscript>
+</main>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
