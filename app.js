@@ -1,5 +1,5 @@
-// One app, three roles and a gym screen. Data lives in localStorage, seeded with sample data.
-// ponytail: no backend or auth yet; the role switch stands in for sign-in. Add both before a real gym uses it.
+// One app, three profiles (owner, trainer, member) and a gym screen. Data lives in localStorage, seeded with sample data.
+// ponytail: no backend or auth yet; the profile picker stands in for sign-in. Add both before a real gym uses it.
 
 // ---- White-label: the only thing that changes per gym ----
 export const GYM = {
@@ -13,7 +13,6 @@ export const GYM = {
     { id: 'quarter', name: 'Quarterly', months: 3, price: 5400 },
     { id: 'year', name: 'Annual', months: 12, price: 18000 },
   ],
-  me: { member: 'm1', trainer: 't1' }, // demo identities until sign-in exists
 };
 
 // ---- Pure helpers (tested in check.mjs) ----
@@ -29,6 +28,31 @@ export function expiring(members, today, within = 14) {
     .map((m) => ({ ...m, left: daysBetween(today, m.expiry) }))
     .filter((m) => m.left <= within && m.left >= -30)
     .sort((a, b) => a.left - b.left);
+}
+
+export const LEVELS = ['Beginner', 'Intermediate', 'Advanced', 'Master'];
+
+// Consecutive days with a workout, counting back from today (or yesterday, so a streak survives until tonight).
+export function streak(workouts, memberId, today) {
+  const days = new Set(workouts.filter((w) => w.memberId === memberId).map((w) => w.date));
+  let d = days.has(today) ? today : addDays(today, -1), n = 0;
+  while (days.has(d)) { n++; d = addDays(d, -1); }
+  return n;
+}
+
+export function badges(db, memberId, today) {
+  const runs = db.workouts.filter((w) => w.memberId === memberId && w.type === 'run');
+  const month = totals(db.workouts, memberId, addDays(today, -29), today);
+  const all = totals(db.workouts, memberId, '0000-00-00', today);
+  const early = db.checkins.filter((c) => c.memberId === memberId && c.hour < 8).length;
+  return [
+    ['First 5K', 'One run of 5 km or more', runs.some((w) => w.km >= 5)],
+    ['100 km club', '100 km run in total', all.km >= 100],
+    ['Regular', '12 workouts in 30 days', month.workouts >= 12],
+    ['Early bird', '10 check-ins before 8 am', early >= 10],
+    ['On fire', 'Train 5 days in a row', streak(db.workouts, memberId, today) >= 5],
+    ['Furnace', '10,000 kcal in 30 days', month.kcal >= 10000],
+  ].map(([name, how, won]) => ({ name, how, won }));
 }
 
 export const METRICS = {
@@ -79,10 +103,11 @@ export function seed(today) {
   });
   members[0].openToTrain = true;
   const trainers = [
-    { id: 't1', name: 'Kiran Joshi', gender: 'M', focus: 'Strength and powerlifting', rateSession: 800, rateMonth: 9000 },
-    { id: 't2', name: 'Anjali Verma', gender: 'F', focus: 'Running and endurance', rateSession: 700, rateMonth: 8000 },
-    { id: 't3', name: 'Rafael Costa', gender: 'M', focus: 'Mobility and rehab', rateSession: 900, rateMonth: 10000 },
-    { id: 't4', name: 'Sneha Patil', gender: 'F', focus: 'HIIT and fat loss', rateSession: 650, rateMonth: 7500 },
+    { id: 't1', name: 'Kiran Joshi', gender: 'M', focus: 'Strength and powerlifting', level: 'Master', years: 12, rateHour: 800, rateMonth: 9000 },
+    { id: 't2', name: 'Anjali Verma', gender: 'F', focus: 'Running and endurance', level: 'Advanced', years: 7, rateHour: 700, rateMonth: 8000 },
+    { id: 't3', name: 'Rafael Costa', gender: 'M', focus: 'Mobility and rehab', level: 'Advanced', years: 9, rateHour: 900, rateMonth: 10000 },
+    { id: 't4', name: 'Sneha Patil', gender: 'F', focus: 'HIIT and fat loss', level: 'Intermediate', years: 3, rateHour: 650, rateMonth: 7500 },
+    { id: 't5', name: 'Arif Hussain', gender: 'M', focus: 'Beginners and form', level: 'Beginner', years: 1, rateHour: 450, rateMonth: 5000 },
   ].map((t) => ({ ...t, attendance: Array.from({ length: 45 }, (_, i) => addDays(today, -i - 1)).filter(() => r() > 0.12), leaves: [] }));
   trainers[1].leaves.push({ id: 'l1', from: addDays(today, 5), to: addDays(today, 7), reason: 'Family wedding', status: 'pending' });
   trainers[2].leaves.push({ id: 'l2', from: addDays(today, -12), to: addDays(today, -11), reason: 'Unwell', status: 'approved' });
@@ -110,13 +135,17 @@ export function seed(today) {
   for (let i = 0; i < 70; i++) {
     const t = pick(trainers), m = pick(members), kind = r() < 0.8 ? 'session' : 'month';
     const date = addDays(today, int(-120, 14));
-    const b = { id: 'b' + i, memberId: m.id, trainerId: t.id, date, time: `${String(pick([6, 7, 8, 17, 18, 19])).padStart(2, '0')}:00`, kind, amount: kind === 'session' ? t.rateSession : t.rateMonth };
+    const b = { id: 'b' + i, memberId: m.id, trainerId: t.id, date, time: `${String(pick([6, 7, 8, 17, 18, 19])).padStart(2, '0')}:00`, kind, amount: kind === 'session' ? t.rateHour : t.rateMonth };
     bookings.push(b);
     payments.push({ date, amount: b.amount, kind: 'pt', trainerId: t.id, memberId: m.id });
   }
   return {
     members, trainers, workouts, weights, checkins, payments, bookings,
-    requests: [{ id: 'r1', from: 'm23', to: 'm1', when: addDays(today, 1) + ' 07:00', status: 'pending' }],
+    requests: [
+      { id: 'r1', from: 'm23', to: 'm1', date: addDays(today, 1), time: '07:00', status: 'pending' },
+      { id: 'r2', from: 'm1', to: 'm5', date: addDays(today, 2), time: '18:00', status: 'accepted' },
+      { id: 'r3', from: 'm1', to: 'm30', date: addDays(today, 3), time: '06:30', status: 'pending' },
+    ],
     boards: [
       { id: 'b-km', metric: 'km', days: 7, title: 'Highest runner this week' },
       { id: 'b-kcal', metric: 'kcal', days: 30, title: 'Calorie burners this month' },
@@ -128,12 +157,14 @@ export function seed(today) {
 
 // ---- Browser app ----
 if (typeof document !== 'undefined') {
-  const KEY = 'gymkhana:' + GYM.id;
+  const KEY = 'gymkhana:' + GYM.id + ':v2', SKEY = KEY + ':me';
   const today = () => iso(new Date());
   let db;
   try { db = JSON.parse(localStorage.getItem(KEY)) || seed(today()); } catch { db = seed(today()); }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { toast('Could not save on this device. Storage is full or blocked.'); } };
   save();
+  let session = null; // { role, id }
+  try { session = JSON.parse(localStorage.getItem(SKEY)); } catch {}
 
   const $app = document.getElementById('app'), $tabs = document.getElementById('tabs');
   document.title = GYM.name;
@@ -154,6 +185,11 @@ if (typeof document !== 'undefined') {
   const stat = (label, value) => `<div class="well stat"><span class="label">${label}</span><span class="figure">${value}</span></div>`;
   const empty = (text) => `<p class="empty">${text}</p>`;
   const note = '<p class="note">Sample data for this demo. Reset it any time from Owner, Leaderboards.</p>';
+  const currentClients = (trId) => new Set(db.bookings.filter((b) => b.trainerId === trId && b.date >= addDays(today(), -29)).map((b) => b.memberId)).size;
+  const when = (r) => `${new Date(r.date + 'T00:00').toLocaleDateString(GYM.locale, { weekday: 'short', day: 'numeric', month: 'short' })}, ${r.time}`;
+  const pips = (level) => { const n = LEVELS.indexOf(level) + 1; return `<span class="pips" role="img" aria-label="${esc(level)}, level ${n} of ${LEVELS.length}">${LEVELS.map((_, i) => `<span style="background:${i < n ? `var(--heat-${3 + i})` : 'var(--color-paper-3)'}"></span>`).join('')}</span>`; };
+  const badgeList = (id) => `<ul class="badges">${badges(db, id, today()).map((b) => `<li class="badge ${b.won ? 'won' : ''}"><strong>${b.name}</strong><span>${b.how}</span><span class="tag">${b.won ? 'Earned' : 'Locked'}</span></li>`).join('')}</ul>`;
+  const days = (n) => `${n} ${n === 1 ? 'day' : 'days'}`;
   const heat = (p) => `var(--heat-${Math.min(6, 2 + Math.round(p * 4))})`; // 0..1 → ember ramp step
 
   function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2600); }
@@ -244,15 +280,15 @@ if (typeof document !== 'undefined') {
       </tbody></table></div>` : empty('Nobody is due for renewal in the next two weeks.')}`;
     },
     team() {
-      const t = today(), mk = t.slice(0, 7), from30 = addDays(t, -29);
+      const t = today(), mk = t.slice(0, 7);
       const pending = db.trainers.flatMap((tr) => tr.leaves.filter((l) => l.status === 'pending').map((l) => ({ ...l, tr })));
       return `<div class="head"><h1>Team</h1></div>
-      <div class="table-wrap"><table><thead><tr><th>Trainer</th><th class="num">Days in, this month</th><th class="num">Personal clients</th><th class="num">PT revenue, this month</th><th>Leave</th></tr></thead><tbody>
+      <div class="table-wrap"><table><thead><tr><th>Trainer</th><th>Level</th><th class="num">Years</th><th class="num">Days in, this month</th><th class="num">Personal clients</th><th class="num">PT revenue, this month</th><th>Leave</th></tr></thead><tbody>
       ${db.trainers.map((tr) => {
-        const clients = new Set(db.bookings.filter((b) => b.trainerId === tr.id && b.date >= from30).map((b) => b.memberId)).size;
+        const clients = currentClients(tr.id);
         const revenue = db.payments.filter((p) => p.trainerId === tr.id && p.date.startsWith(mk)).reduce((s, p) => s + p.amount, 0);
         const taken = tr.leaves.filter((l) => l.status === 'approved').reduce((s, l) => s + daysBetween(l.from, l.to) + 1, 0);
-        return `<tr><td>${who(tr, `<br><span class="sub">${esc(tr.focus)}</span>`)}</td><td class="num">${tr.attendance.filter((d) => d.startsWith(mk)).length}</td><td class="num">${clients}</td><td class="num">${money(revenue)}</td><td>${taken} days taken</td></tr>`;
+        return `<tr><td>${who(tr, `<br><span class="sub">${esc(tr.focus)}</span>`)}</td><td><select aria-label="Level for ${esc(tr.name)}" data-act="level" data-t="${tr.id}">${LEVELS.map((l) => `<option ${l === tr.level ? 'selected' : ''}>${l}</option>`).join('')}</select></td><td class="num">${tr.years}</td><td class="num">${tr.attendance.filter((d) => d.startsWith(mk)).length}</td><td class="num">${clients}</td><td class="num">${money(revenue)}</td><td>${taken} days taken</td></tr>`;
       }).join('')}</tbody></table></div>
       <section><h2>Leave requests</h2>${pending.length ? `<div class="table-wrap"><table><tbody>${pending.map((l) => `<tr><td>${who(l.tr)}</td><td>${date(l.from)} to ${date(l.to)}</td><td>${esc(l.reason)}</td><td class="num"><span class="actions" style="justify-content:end"><button class="btn btn--primary btn--sm" data-act="leave" data-t="${l.tr.id}" data-id="${l.id}" data-v="approved">Approve</button><button class="btn btn--ghost btn--sm" data-act="leave" data-t="${l.tr.id}" data-id="${l.id}" data-v="declined">Decline</button></span></td></tr>`).join('')}</tbody></table></div>` : empty('No leave waiting for you.')}</section>`;
     },
@@ -273,7 +309,7 @@ if (typeof document !== 'undefined') {
   // ---- Trainer ----
   const trainerViews = {
     attendance() {
-      const tr = trainer(GYM.me.trainer), t = today(), mk = t.slice(0, 7);
+      const tr = trainer(session.id), t = today(), mk = t.slice(0, 7);
       const inToday = tr.attendance.includes(t);
       const last30 = Array.from({ length: 30 }, (_, i) => addDays(t, i - 29));
       return `<div class="head"><h1>${esc(tr.name.split(' ')[0])}, ${inToday ? 'you are in' : 'clock in when you arrive'}</h1>
@@ -290,14 +326,14 @@ if (typeof document !== 'undefined') {
       ${tr.leaves.length ? `<div class="table-wrap" style="margin-top:var(--space-lg)"><table><thead><tr><th>Dates</th><th>Reason</th><th>Status</th></tr></thead><tbody>${tr.leaves.map((l) => `<tr><td>${date(l.from)} to ${date(l.to)}</td><td>${esc(l.reason)}</td><td><span class="tag">${l.status}</span></td></tr>`).join('')}</tbody></table></div>` : ''}</section>`;
     },
     calendar() {
-      const tr = trainer(GYM.me.trainer), t = today();
+      const tr = trainer(session.id), t = today();
       const upcoming = db.bookings.filter((b) => b.trainerId === tr.id && b.date >= t).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
       const days = [...new Set(upcoming.map((b) => b.date))];
       return `<div class="head"><h1>Bookings</h1><span class="sub">${upcoming.length} coming up</span></div>
-      ${days.length ? days.map((d) => `<section><h2>${new Date(d + 'T00:00').toLocaleDateString(GYM.locale, { weekday: 'long', day: 'numeric', month: 'long' })}</h2><div class="table-wrap"><table><tbody>${upcoming.filter((b) => b.date === d).map((b) => `<tr><td class="figure" style="width:6ch">${b.time}</td><td>${who(member(b.memberId))}</td><td>${b.kind === 'month' ? 'Monthly plan starts' : 'Single session'}</td><td class="num">${money(b.amount)}</td></tr>`).join('')}</tbody></table></div></section>`).join('') : empty('No bookings yet. Members book you from their Trainers tab.')}`;
+      ${days.length ? days.map((d) => `<section><h2>${new Date(d + 'T00:00').toLocaleDateString(GYM.locale, { weekday: 'long', day: 'numeric', month: 'long' })}</h2><div class="table-wrap"><table><tbody>${upcoming.filter((b) => b.date === d).map((b) => `<tr><td class="figure" style="width:6ch">${b.time}</td><td>${who(member(b.memberId))}</td><td>${b.kind === 'month' ? 'Monthly plan starts' : 'One hour'}</td><td class="num">${money(b.amount)}</td></tr>`).join('')}</tbody></table></div></section>`).join('') : empty('No bookings yet. Members book you from their Trainers tab.')}`;
     },
     earnings() {
-      const tr = trainer(GYM.me.trainer), t = today(), mk = t.slice(0, 7);
+      const tr = trainer(session.id), t = today(), mk = t.slice(0, 7);
       const mine = db.payments.filter((p) => p.trainerId === tr.id);
       const byClient = {};
       for (const p of mine.filter((p) => p.date >= addDays(t, -89))) byClient[p.memberId] = (byClient[p.memberId] || 0) + p.amount;
@@ -306,12 +342,13 @@ if (typeof document !== 'undefined') {
       <div class="grid">${stat('This month', money(mine.filter((p) => p.date.startsWith(mk)).reduce((s, p) => s + p.amount, 0)))}${stat('Last 6 months', money(series.reduce((s, x) => s + x.total, 0)))}${stat('Clients, last 90 days', Object.keys(byClient).length)}</div>
       <div class="grid grid--2" style="margin-top:var(--space-2xl)">
         <section><h2>By month</h2>${bars(series, money)}</section>
-        <section style="margin-top:0"><h2>Your rates</h2>
+        <section style="margin-top:0"><h2>Your profile</h2>
           <form class="inline well" data-form="rates">
-            <label class="field">Single session<input name="rateSession" type="number" min="0" step="50" required value="${tr.rateSession}"></label>
+            <label class="field">Years training people<input name="years" type="number" min="0" max="60" required value="${tr.years}"></label>
+            <label class="field">Per hour<input name="rateHour" type="number" min="0" step="50" required value="${tr.rateHour}"></label>
             <label class="field">One month<input name="rateMonth" type="number" min="0" step="100" required value="${tr.rateMonth}"></label>
             <button class="btn btn--primary">Save rates</button>
-          </form><p class="sub" style="margin-top:var(--space-sm)">Members see these when they book you.</p></section>
+          </form><p class="sub" style="margin-top:var(--space-sm)">Members see these on the trainers page. Your level (${esc(tr.level)}) is set by the owner.</p></section>
       </div>
       <section><h2>By client, last 90 days</h2>${Object.keys(byClient).length ? `<div class="table-wrap"><table><tbody>${Object.entries(byClient).sort((a, b) => b[1] - a[1]).map(([id, v]) => `<tr><td>${who(member(id))}</td><td class="num">${money(v)}</td></tr>`).join('')}</tbody></table></div>` : empty('No paid sessions in the last 90 days.')}</section>`;
     },
@@ -320,12 +357,13 @@ if (typeof document !== 'undefined') {
   // ---- Member ----
   const memberViews = {
     activity() {
-      const me = member(GYM.me.member), t = today();
+      const me = member(session.id), t = today();
       const wk = totals(db.workouts, me.id, addDays(t, -6), t);
       const w = db.weights.filter((x) => x.memberId === me.id).sort((a, b) => a.date.localeCompare(b.date));
       const recent = db.workouts.filter((x) => x.memberId === me.id).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8);
       return `<div class="head"><h1>Hi ${esc(me.name.split(' ')[0])}</h1><a class="btn btn--primary" href="#/member/log">Log a workout</a></div>
-      <div class="grid">${stat('Run this week', num(wk.km, 1) + ' km')}${stat('Burned this week', num(wk.kcal) + ' kcal')}${stat('Workouts this week', wk.workouts)}${stat('Weight', w.length ? num(w.at(-1).kg, 1) + ' kg' : 'Not yet')}</div>
+      <div class="grid">${stat('Run this week', num(wk.km, 1) + ' km')}${stat('Burned this week', num(wk.kcal) + ' kcal')}${stat('Workouts this week', wk.workouts)}${stat('Streak', days(streak(db.workouts, me.id, t)))}${stat('Weight', w.length ? num(w.at(-1).kg, 1) + ' kg' : 'Not yet')}</div>
+      <section><h2>Badges</h2>${badgeList(me.id)}</section>
       <div class="grid grid--2" style="margin-top:var(--space-2xl)">
         <section><h2>Weight, last 90 days</h2>${spark(w)}</section>
         <section style="margin-top:0"><h2>Sync</h2>
@@ -356,38 +394,95 @@ if (typeof document !== 'undefined') {
       </div>`;
     },
     plan() {
-      const me = member(GYM.me.member), t = today(), left = daysBetween(t, me.expiry);
+      const me = member(session.id), t = today(), left = daysBetween(t, me.expiry);
       const mine = db.bookings.filter((b) => b.memberId === me.id && b.date >= t).sort((a, b) => a.date.localeCompare(b.date));
       return `<div class="head"><h1>Membership</h1></div>
       <div class="grid">${stat('Plan', plan(me.plan).name)}${stat(left < 0 ? 'Lapsed on' : 'Renews', date(me.expiry))}${stat('Days left', Math.max(0, left))}${stat('Member since', date(me.joined))}</div>
       <section><h2>Renew</h2><div class="actions">${GYM.plans.map((p) => `<button class="btn ${p.id === me.plan ? 'btn--primary' : 'btn--ghost'}" data-act="renew" data-p="${p.id}">${p.name}, ${money(p.price)}</button>`).join('')}</div>
       <p class="sub" style="margin-top:var(--space-sm)">Renewal adds time to the end of your current plan. Payment is taken at the desk until online payment is set up.</p></section>
-      <section><h2>Trainer bookings</h2>${mine.length ? `<div class="table-wrap"><table><tbody>${mine.map((b) => `<tr><td>${date(b.date)}, ${b.time}</td><td>${who(trainer(b.trainerId))}</td><td>${b.kind === 'month' ? 'One month' : 'Session'}</td><td class="num">${money(b.amount)}</td></tr>`).join('')}</tbody></table></div>` : empty('No upcoming sessions. Book a trainer from the Trainers tab.')}</section>`;
+      <section><h2>Trainer bookings</h2>${mine.length ? `<div class="table-wrap"><table><tbody>${mine.map((b) => `<tr><td>${date(b.date)}, ${b.time}</td><td>${who(trainer(b.trainerId))}</td><td>${b.kind === 'month' ? 'One month' : 'One hour'}</td><td class="num">${money(b.amount)}</td></tr>`).join('')}</tbody></table></div>` : empty('No upcoming sessions. Book a trainer from the Trainers tab.')}</section>`;
     },
     trainers() {
       const t = today();
-      return `<div class="head"><h1>Trainers</h1></div>
-      <div class="table-wrap"><table><thead><tr><th>Trainer</th><th class="num">Session</th><th class="num">Month</th><th>Book</th></tr></thead><tbody>
-      ${db.trainers.map((tr) => `<tr><td>${who(tr, `<br><span class="sub">${esc(tr.focus)}</span>`)}</td><td class="num">${money(tr.rateSession)}</td><td class="num">${money(tr.rateMonth)}</td>
-      <td><form class="inline" data-form="book" data-t="${tr.id}"><input aria-label="Date" name="date" type="date" required min="${t}" value="${addDays(t, 1)}"><select aria-label="Time" name="time">${['06:00', '07:00', '08:00', '17:00', '18:00', '19:00'].map((h) => `<option>${h}</option>`).join('')}</select><select aria-label="Length" name="kind"><option value="session">One day</option><option value="month">One month</option></select><button class="btn btn--primary btn--sm">Book</button></form></td></tr>`).join('')}
-      </tbody></table></div>`;
+      return `<div class="head"><h1>Our trainers</h1><span class="sub">Book an hour or a month</span></div>
+      <div class="coaches">${db.trainers.map((tr) => `<article class="coach">
+        <div class="coach__photo" data-slot>${tr.photo ? `<img src="${esc(tr.photo)}" alt="">` : `<span class="coach__init">${esc(initials(tr.name))}</span>`}</div>
+        <div class="coach__body">
+          <div class="coach__top"><h2>${esc(tr.name)}</h2><span class="coach__level">${pips(tr.level)}${esc(tr.level)}</span></div>
+          <p class="sub">${esc(tr.focus)}</p>
+          <dl class="facts">
+            <div><dt>Experience</dt><dd class="figure">${tr.years}<small> ${tr.years === 1 ? 'year' : 'years'}</small></dd></div>
+            <div><dt>Clients now</dt><dd class="figure">${currentClients(tr.id)}</dd></div>
+            <div><dt>Per hour</dt><dd class="figure">${money(tr.rateHour)}</dd></div>
+            <div><dt>Per month</dt><dd class="figure">${money(tr.rateMonth)}</dd></div>
+          </dl>
+          <form class="inline" data-form="book" data-t="${tr.id}">
+            <label class="field">Date<input name="date" type="date" required min="${t}" value="${addDays(t, 1)}"></label>
+            <label class="field">Time<input name="time" type="time" required value="07:00" step="900"></label>
+            <label class="field">For<select name="kind"><option value="session">One hour</option><option value="month">One month</option></select></label>
+            <button class="btn btn--primary">Book ${esc(tr.name.split(' ')[0])}</button>
+          </form>
+        </div></article>`).join('')}</div>`;
     },
-    community() {
-      const me = member(GYM.me.member), t = today(), from = addDays(t, -6);
-      const others = db.members.filter((m) => m.id !== me.id && m.shareStats).map((m) => ({ m, w: totals(db.workouts, m.id, from, t) })).sort((a, b) => b.w.kcal - a.w.kcal);
-      const incoming = db.requests.filter((r) => r.to === me.id && r.status === 'pending');
-      const sent = new Set(db.requests.filter((r) => r.from === me.id).map((r) => r.to));
-      const open = others.filter((o) => o.m.openToTrain);
-      return `<div class="head"><h1>Train together</h1><label class="check"><input type="checkbox" data-act="open" ${me.openToTrain ? 'checked' : ''}> I'm open to training with others</label></div>
-      ${incoming.length ? `<section style="margin-top:0"><h2>Asked to train with you</h2><div class="table-wrap"><table><tbody>${incoming.map((r) => `<tr><td>${who(member(r.from))}</td><td>${esc(r.when)}</td><td class="num"><span class="actions" style="justify-content:end"><button class="btn btn--primary btn--sm" data-act="req" data-id="${r.id}" data-v="accepted">Accept</button><button class="btn btn--ghost btn--sm" data-act="req" data-id="${r.id}" data-v="declined">Decline</button></span></td></tr>`).join('')}</tbody></table></div></section>` : ''}
-      <section${incoming.length ? '' : ' style="margin-top:0"'}><h2>Open to train now</h2>${open.length ? `<div class="table-wrap"><table><tbody>${open.map(({ m }) => `<tr><td>${who(m)}</td><td class="num">${sent.has(m.id) ? '<span class="tag">Asked</span>' : `<button class="btn btn--ghost btn--sm" data-act="ask" data-id="${m.id}">Ask to train</button>`}</td></tr>`).join('')}</tbody></table></div>` : empty('Nobody has said they are open to train right now.')}</section>
-      <section><h2>This week at the gym</h2><div class="table-wrap"><table><thead><tr><th>Member</th><th class="num">Workouts</th><th class="num">Km run</th><th class="num">kcal</th></tr></thead><tbody>${others.map(({ m, w }) => `<tr><td>${who(m)}</td><td class="num">${w.workouts}</td><td class="num">${num(w.km, 1)}</td><td class="num">${num(w.kcal)}</td></tr>`).join('')}</tbody></table></div>
-      <p class="sub" style="margin-top:var(--space-sm)">Only members who chose to share their stats appear here.</p></section>`;
+    people(q, arg) {
+      if (arg) return memberViews.profile(arg);
+      const me = member(session.id), t = today(), from = addDays(t, -6);
+      const mine = db.requests.filter((r) => r.from === me.id || r.to === me.id);
+      const incoming = mine.filter((r) => r.to === me.id && r.status === 'pending');
+      const upcoming = mine.filter((r) => r.status === 'accepted' && r.date >= t).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+      const sent = mine.filter((r) => r.from === me.id && r.date >= t && r.status !== 'accepted');
+      const other = (r) => member(r.from === me.id ? r.to : r.from);
+      const term = (q.get('q') || '').toLowerCase();
+      const list = db.members.filter((m) => m.id !== me.id && m.name.toLowerCase().includes(term))
+        .map((m) => ({ m, w: totals(db.workouts, m.id, from, t), s: streak(db.workouts, m.id, t) }))
+        .sort((a, b) => b.m.openToTrain - a.m.openToTrain || b.w.workouts - a.w.workouts);
+      const reqTable = (rows, act) => `<div class="table-wrap"><table><tbody>${rows.map((r) => `<tr><td><a href="#/member/people/${other(r).id}">${who(other(r))}</a></td><td>${when(r)}</td><td class="num">${act(r)}</td></tr>`).join('')}</tbody></table></div>`;
+      return `<div class="head"><h1>People</h1>
+        <span class="actions"><label class="check"><input type="checkbox" data-act="open" ${me.openToTrain ? 'checked' : ''}> Open to train together</label><label class="check"><input type="checkbox" data-act="share" ${me.shareStats ? 'checked' : ''}> Share my stats</label></span></div>
+      ${incoming.length ? `<section style="margin-top:0"><h2>Asked to train with you</h2>${reqTable(incoming, (r) => `<span class="actions" style="justify-content:end"><button class="btn btn--primary btn--sm" data-act="req" data-id="${r.id}" data-v="accepted">Accept</button><button class="btn btn--ghost btn--sm" data-act="req" data-id="${r.id}" data-v="declined">Decline</button></span>`)}</section>` : ''}
+      ${upcoming.length ? `<section${incoming.length ? '' : ' style="margin-top:0"'}><h2>Training together</h2>${reqTable(upcoming, () => '<span class="tag">Confirmed</span>')}</section>` : ''}
+      ${sent.length ? `<section${incoming.length || upcoming.length ? '' : ' style="margin-top:0"'}><h2>You asked</h2>${reqTable(sent, (r) => `<span class="tag">${r.status === 'pending' ? 'Waiting' : 'Declined'}</span>`)}</section>` : ''}
+      <section${incoming.length || upcoming.length || sent.length ? '' : ' style="margin-top:0"'}><h2>Everyone at ${esc(GYM.name)}</h2>
+      <form class="inline" data-form="people" role="search" style="margin-bottom:var(--space-md)"><label class="field">Search<input name="q" type="search" value="${esc(term)}" placeholder="Name"></label><button class="btn btn--ghost">Search</button></form>
+      ${list.length ? `<div class="table-wrap"><table><thead><tr><th>Member</th><th></th><th class="num">Workouts this week</th><th class="num">Streak</th><th></th></tr></thead><tbody>${list.map(({ m, w, s }) => `<tr><td><a href="#/member/people/${m.id}">${who(m)}</a></td><td>${m.openToTrain ? '<span class="tag">Open to train</span>' : ''}</td>${m.shareStats ? `<td class="num">${w.workouts}</td><td class="num">${days(s)}</td>` : '<td class="num sub" colspan="2">Keeps stats private</td>'}<td class="num"><a class="btn btn--ghost btn--sm" href="#/member/people/${m.id}">View profile</a></td></tr>`).join('')}</tbody></table></div>` : empty('Nobody by that name. Clear the search to see everyone.')}</section>`;
+    },
+    profile(id) {
+      const p = member(id), me = member(session.id), t = today();
+      if (!p) return empty('That member is no longer at the gym. <a href="#/member/people">Back to people</a>');
+      const self = p.id === me.id, open = self || p.shareStats;
+      const wk = totals(db.workouts, p.id, addDays(t, -6), t), mo = totals(db.workouts, p.id, addDays(t, -29), t);
+      const best = Math.max(0, ...db.workouts.filter((w) => w.memberId === p.id && w.type === 'run').map((w) => w.km));
+      const pending = db.requests.find((r) => r.status !== 'declined' && r.date >= t && ((r.from === me.id && r.to === p.id) || (r.from === p.id && r.to === me.id)));
+      return `<p style="margin-bottom:var(--space-md)"><a href="#/member/people">Back to people</a></p>
+      <div class="profile">
+        <div class="profile__who"><span class="avatar avatar--xl">${p.photo ? `<img src="${esc(p.photo)}" alt="">` : esc(initials(p.name))}</span>
+          <div><h1>${esc(p.name)}</h1><p class="sub">Member since ${new Date(p.joined + 'T00:00').toLocaleDateString(GYM.locale, { month: 'long', year: 'numeric' })}${p.openToTrain ? ', open to train together' : ''}</p></div></div>
+        ${self ? '' : pending ? `<p class="well">${pending.status === 'accepted' ? 'Training together' : pending.from === me.id ? 'You asked to train' : 'They asked to train'} on ${when(pending)}. ${pending.status === 'pending' && pending.to === me.id ? '<a href="#/member/people">Answer in People</a>' : ''}</p>` : `
+        <form class="inline well" data-form="ask" data-id="${p.id}"><label class="field">Day<input name="date" type="date" required min="${t}" value="${addDays(t, 1)}"></label><label class="field">Time<input name="time" type="time" required value="07:00" step="900"></label><button class="btn btn--primary">Ask ${esc(p.name.split(' ')[0])} to train</button></form>`}
+      </div>
+      ${open ? `<div class="grid" style="margin-top:var(--space-xl)">${stat('Workouts this week', wk.workouts)}${stat('Run this month', num(mo.km, 1) + ' km')}${stat('Burned this month', num(mo.kcal) + ' kcal')}${stat('Streak', days(streak(db.workouts, p.id, t)))}${stat('Longest run', num(best, 1) + ' km')}</div>
+      <section><h2>Badges</h2>${badgeList(p.id)}</section>` : empty(`${esc(p.name.split(' ')[0])} keeps their stats private.`)}`;
     },
     boards() {
-      return `<div class="head"><h1>Leaderboards</h1></div><div class="grid grid--2">${db.boards.map((b) => `<section class="well" style="margin-top:0"><h2>${esc(b.title)}</h2>${renderBoard(b, GYM.me.member)}</section>`).join('') || empty('Your gym has not set up any boards yet.')}</div>`;
+      return `<div class="head"><h1>Leaderboards</h1></div><div class="grid grid--2">${db.boards.map((b) => `<section class="well" style="margin-top:0"><h2>${esc(b.title)}</h2>${renderBoard(b, session.id)}</section>`).join('') || empty('Your gym has not set up any boards yet.')}</div>`;
     },
   };
+
+  // ---- Profile picker (stands in for sign-in) ----
+  function signin() {
+    return `<div class="head"><h1>Who is training today?</h1><span class="sub">Pick your profile</span></div>
+    <div class="grid grid--3">
+      <section class="well" style="margin-top:0"><h2>Owner</h2><p class="sub" style="margin-block:var(--space-sm) var(--space-md)">Members, money, team and the gym screens.</p><button class="btn btn--primary" data-act="signin" data-role="owner" data-id="owner">Continue as owner</button></section>
+      <section class="well" style="margin-top:0"><h2>Trainer</h2><ul class="pick">${db.trainers.map((t) => `<li><button class="pick__btn" data-act="signin" data-role="trainer" data-id="${t.id}">${who(t)}</button></li>`).join('')}</ul></section>
+      <section class="well" style="margin-top:0"><h2>Member</h2><form class="inline" data-form="signin-member" style="margin-top:var(--space-sm)"><label class="field" style="flex:1">Your name<select name="id">${[...db.members].sort((a, b) => a.name.localeCompare(b.name)).map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select></label><button class="btn btn--primary">Continue</button></form></section>
+    </div>`;
+  }
+  function signinAs(role, id) {
+    session = { role, id };
+    try { localStorage.setItem(SKEY, JSON.stringify(session)); } catch {}
+    location.hash = `#/${role}/`;
+    route();
+  }
 
   // ---- Gym screen ----
   let rotate;
@@ -407,23 +502,35 @@ if (typeof document !== 'undefined') {
 
   // ---- Router ----
   const TABS = {
-    owner: [['overview', 'Overview'], ['members', 'Members'], ['expiring', 'Renewals'], ['team', 'Team'], ['boards', 'Leaderboards']],
-    trainer: [['attendance', 'Attendance and leave'], ['calendar', 'Bookings'], ['earnings', 'Earnings and rates']],
-    member: [['activity', 'Activity'], ['log', 'Log'], ['plan', 'Membership'], ['trainers', 'Trainers'], ['community', 'Train together'], ['boards', 'Leaderboards']],
+    owner: [['overview', 'Overview'], ['members', 'Members'], ['expiring', 'Renewals'], ['team', 'Team'], ['boards', 'Leaderboards'], ['tv', 'Gym screen']],
+    trainer: [['attendance', 'Attendance and leave'], ['calendar', 'Bookings'], ['earnings', 'Earnings and profile']],
+    member: [['activity', 'Activity'], ['log', 'Log'], ['plan', 'Membership'], ['trainers', 'Trainers'], ['people', 'People'], ['boards', 'Leaderboards']],
   };
   const VIEWS = { owner, trainer: trainerViews, member: memberViews };
+  const $me = document.getElementById('me');
 
   function route() {
     clearInterval(rotate);
     const [path, qs] = location.hash.slice(2).split('?');
-    let [role, page] = path.split('/');
-    if (!VIEWS[role] && role !== 'tv') { role = 'owner'; page = 'overview'; }
-    document.body.classList.toggle('tv', role === 'tv');
-    document.querySelectorAll('.roles a').forEach((a) => a.toggleAttribute('aria-current', a.dataset.role === role));
-    if (role === 'tv') { $tabs.innerHTML = ''; const html = tv(page); if (html) $app.innerHTML = html; return; }
-    if (!VIEWS[role][page]) page = TABS[role][0][0];
-    $tabs.innerHTML = TABS[role].map(([k, l]) => `<a href="#/${role}/${k}" ${k === page ? 'aria-current="page"' : ''}>${l}</a>`).join('');
-    $app.innerHTML = VIEWS[role][page](new URLSearchParams(qs));
+    let [role, page, arg] = path.split('/');
+    const valid = session && (session.role === 'owner' || (session.role === 'trainer' ? trainer(session.id) : member(session.id)));
+    if (!valid) {
+      session = null;
+      document.body.classList.remove('tv');
+      $tabs.innerHTML = $me.innerHTML = '';
+      $app.innerHTML = signin();
+      return;
+    }
+    // Each profile sees only its own views; the gym screen is the owner's.
+    if (role === 'tv' && session.role === 'owner') { document.body.classList.add('tv'); $tabs.innerHTML = ''; const html = tv(page); if (html) $app.innerHTML = html; return; }
+    document.body.classList.remove('tv');
+    if (role !== session.role) { role = session.role; page = ''; history.replaceState(null, '', `#/${role}/`); }
+    if (!VIEWS[role][page] || page === 'profile') page = TABS[role][0][0];
+    const name = role === 'owner' ? 'Owner' : (role === 'trainer' ? trainer(session.id) : member(session.id)).name;
+    $me.innerHTML = `${who({ name, photo: null })}<button class="btn btn--ghost btn--sm" data-act="signout">Switch profile</button>`;
+    $tabs.innerHTML = TABS[role].map(([k, l]) => `<a href="#/${k === 'tv' ? 'tv' : `${role}/${k}`}" ${k === page ? 'aria-current="page"' : ''}>${l}</a>`).join('');
+    $app.innerHTML = VIEWS[role][page](new URLSearchParams(qs), arg);
+    if (arg) scrollTo(0, 0);
   }
   window.addEventListener('hashchange', route);
   route();
@@ -433,15 +540,16 @@ if (typeof document !== 'undefined') {
   document.addEventListener('click', async (e) => {
     const el = e.target.closest('[data-act]');
     if (!el || el.type === 'checkbox') return;
-    const d = el.dataset, me = member(GYM.me.member);
+    const d = el.dataset, me = member(session?.id);
     switch (d.act) {
       case 'leave': { const l = trainer(d.t).leaves.find((x) => x.id === d.id); l.status = d.v; return done(`Leave ${d.v}.`); }
       case 'del-board': if (confirm('Delete this leaderboard?')) { db.boards = db.boards.filter((b) => b.id !== d.id); done('Board deleted.'); } return;
       case 'reset': if (confirm('Replace everything with fresh sample data?')) { db = seed(today()); done('Sample data reset.'); } return;
-      case 'clock': { const tr = trainer(GYM.me.trainer); if (!tr.attendance.includes(today())) tr.attendance.push(today()); return done('Clocked in.'); }
+      case 'clock': { const tr = trainer(session.id); if (!tr.attendance.includes(today())) tr.attendance.push(today()); return done('Clocked in.'); }
       case 'renew': { const p = plan(d.p), from = me.expiry > today() ? me.expiry : today(); me.plan = p.id; me.expiry = addMonths(from, p.months); db.payments.push({ date: today(), amount: p.price, kind: 'plan', memberId: me.id }); return done(`Renewed to ${date(me.expiry)}.`); }
-      case 'ask': db.requests.push({ id: 'r' + Date.now(), from: me.id, to: d.id, when: 'Any time this week', status: 'pending' }); return done(`Asked ${member(d.id).name.split(' ')[0]} to train.`);
-      case 'req': { const r = db.requests.find((x) => x.id === d.id); r.status = d.v; return done(d.v === 'accepted' ? `You're training with ${member(r.from).name.split(' ')[0]}.` : 'Request declined.'); }
+      case 'signin': return signinAs(d.role, d.id);
+      case 'signout': session = null; try { localStorage.removeItem(SKEY); } catch {} location.hash = '#/'; return route();
+      case 'req': { const r = db.requests.find((x) => x.id === d.id); r.status = d.v; return done(d.v === 'accepted' ? `Training with ${member(r.from).name.split(' ')[0]} on ${when(r)}.` : 'Request declined.'); }
       case 'source': db.sources[d.k] = !db.sources[d.k]; return done(db.sources[d.k] ? 'Marked connected. Sync starts once the gym server is live.' : 'Disconnected.');
       case 'fullscreen': document.documentElement.requestFullscreen?.(); return;
       case 'nfc': {
@@ -467,7 +575,10 @@ if (typeof document !== 'undefined') {
     }
   });
   document.addEventListener('change', (e) => {
-    if (e.target.dataset.act === 'open') { member(GYM.me.member).openToTrain = e.target.checked; done(e.target.checked ? 'Others can now ask you to train.' : 'You are hidden from the list.'); }
+    const d = e.target.dataset;
+    if (d.act === 'level') { trainer(d.t).level = e.target.value; return done(`${trainer(d.t).name.split(' ')[0]} is now ${e.target.value}.`); }
+    if (d.act === 'share') { member(session.id).shareStats = e.target.checked; return done(e.target.checked ? 'Your stats are visible to members.' : 'Your stats are private.'); }
+    if (e.target.dataset.act === 'open') { member(session.id).openToTrain = e.target.checked; done(e.target.checked ? 'Others can now ask you to train.' : 'You are hidden from the list.'); }
   });
 
   document.addEventListener('submit', async (e) => {
@@ -475,9 +586,16 @@ if (typeof document !== 'undefined') {
     if (!kind) return;
     e.preventDefault();
     const v = Object.fromEntries(new FormData(f));
-    const me = member(GYM.me.member), tr = trainer(GYM.me.trainer), t = today();
+    const me = member(session?.id), tr = trainer(session?.id), t = today();
     switch (kind) {
       case 'filter': location.hash = `#/owner/members?${new URLSearchParams(v)}`; return;
+      case 'people': location.hash = `#/member/people?${new URLSearchParams(v)}`; return;
+      case 'signin-member': return signinAs('member', v.id);
+      case 'ask': {
+        if (new Date(`${v.date}T${v.time}`) < new Date()) return toast('Pick a time that has not passed yet.');
+        db.requests.push({ id: 'r' + Date.now(), from: me.id, to: f.dataset.id, date: v.date, time: v.time, status: 'pending' });
+        return done(`Asked ${member(f.dataset.id).name.split(' ')[0]} to train on ${when(v)}.`);
+      }
       case 'add-member': {
         let photo = null;
         if (v.photo?.size) {
@@ -491,11 +609,12 @@ if (typeof document !== 'undefined') {
       }
       case 'add-board': db.boards.push({ id: 'b' + Date.now(), title: v.title.trim(), metric: v.metric, days: +v.days }); return done('Board created.');
       case 'leave': if (v.to < v.from) return toast('The end date is before the start date.'); tr.leaves.push({ id: 'l' + Date.now(), from: v.from, to: v.to, reason: v.reason.trim(), status: 'pending' }); return done('Leave sent to the owner.');
-      case 'rates': tr.rateSession = +v.rateSession; tr.rateMonth = +v.rateMonth; return done('Rates saved.');
+      case 'rates': tr.years = +v.years; tr.rateHour = +v.rateHour; tr.rateMonth = +v.rateMonth; return done('Rates saved.');
       case 'workout': db.workouts.push({ id: 'w' + Date.now(), memberId: me.id, date: t, type: v.type, min: +v.min, km: v.type === 'run' ? +v.km : 0, kcal: +v.kcal, source: 'manual' }); return done('Workout saved.');
       case 'weight': db.weights.push({ memberId: me.id, date: t, kg: +v.kg }); return done('Weight saved.');
       case 'book': {
-        const trn = trainer(f.dataset.t), amount = v.kind === 'month' ? trn.rateMonth : trn.rateSession;
+        if (new Date(`${v.date}T${v.time}`) < new Date()) return toast('Pick a time that has not passed yet.');
+        const trn = trainer(f.dataset.t), amount = v.kind === 'month' ? trn.rateMonth : trn.rateHour;
         db.bookings.push({ id: 'b' + Date.now(), memberId: me.id, trainerId: trn.id, date: v.date, time: v.time, kind: v.kind, amount });
         db.payments.push({ date: t, amount, kind: 'pt', trainerId: trn.id, memberId: me.id });
         return done(`Booked ${trn.name.split(' ')[0]} on ${date(v.date)} at ${v.time}.`);

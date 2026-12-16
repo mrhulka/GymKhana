@@ -1,6 +1,6 @@
 // node check.mjs — asserts the logic the screens depend on.
 import assert from 'node:assert/strict';
-import { age, addMonths, expiring, board, revenueByMonth, seed, totals } from './app.js';
+import { streak, badges, age, addMonths, expiring, board, revenueByMonth, seed, totals } from './app.js';
 
 const t = '2026-12-16';
 assert.equal(age('2000-12-17', t), 25);
@@ -28,4 +28,10 @@ assert.equal(rev[0].key, '2026-01');
 const s = seed(t);
 assert.equal(s.members.length, 40);
 assert.ok(s.workouts.length > 500 && s.payments.every((p) => p.amount > 0));
+const ws = ['2026-12-16', '2026-12-15', '2026-12-14', '2026-12-12'].map((date) => ({ memberId: 'a', date, type: 'run', km: 6, kcal: 400, min: 30 }));
+assert.equal(streak(ws, 'a', t), 3);
+assert.equal(streak(ws.slice(1), 'a', t), 2); // no workout yet today: streak still counts
+assert.equal(streak(ws, 'a', '2026-12-18'), 0);
+const bd = badges({ workouts: ws, checkins: [] }, 'a', t);
+assert.deepEqual(bd.filter((b) => b.won).map((b) => b.name), ['First 5K']);
 console.log('ok');
